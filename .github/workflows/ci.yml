@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-tests:
+    name: Python Offline Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run Python unit & security tests
+        run: python -m unittest discover -s tests -v
+
+  go-canvas-calendar:
+    name: Go Canvas Calendar Tests & Cross-Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Vet & Test Go Canvas Calendar
+        working-directory: canvas_calendar/source
+        run: |
+          go vet ./...
+          go test -v ./...
+      - name: Cross-compile Windows & Linux binaries
+        working-directory: canvas_calendar/source
+        run: |
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../runtime/CanvasCalendarMCP.exe .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../runtime/canvas-calendar-linux .
+          chmod +x ../runtime/canvas-calendar-linux
+          ../runtime/canvas-calendar-linux version
+      - name: Upload Canvas Calendar binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-calendar-binaries
+          path: |
+            canvas_calendar/runtime/CanvasCalendarMCP.exe
+            canvas_calendar/runtime/canvas-calendar-linux
