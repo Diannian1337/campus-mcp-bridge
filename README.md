@@ -1,96 +1,118 @@
-# outlook-mcp-bridge
+# campus-mcp-bridge
 
-> **Bridge restricted campus & enterprise Outlook mailboxes to your personal AI agents via a local, read-only MCP server.**
+> **Bridge restricted campus & enterprise Outlook mailboxes and Canvas LMS assignment calendars to your personal AI agents (Claude & ChatGPT) via a local, read-only MCP server.**
+
+[![CI](https://github.com/Diannian1337/campus-mcp-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Diannian1337/campus-mcp-bridge/actions/workflows/ci.yml)
 
 ## Why This Project Exists
 
-Many university and enterprise email systems (Microsoft 365 / Outlook for Education) restrict third-party cloud connectors, disable legacy IMAP/SMTP, or block external AI platforms from linking directly to institutional mailboxes.
+Many university and enterprise systems lock down direct integrations with personal AI assistants:
+- **Campus / Enterprise Outlook (Microsoft 365)** blocks third-party cloud OAuth connectors and disables legacy IMAP/SMTP.
+- **Canvas LMS** sits behind institutional SSO and Duo 2FA, making it difficult for students to safely connect personal AI agents without handing over credentials.
 
-For university students in particular, this creates a frustrating gap: **even though personal AI agents are great at organizing coursework, tracking assignment deadlines, summarizing professor announcements, and managing study schedules, they simply cannot read a locked-down campus inbox.**
+As a result, university students cannot easily use personal AI agents like **Claude** or **ChatGPT** to automatically pull incoming professor emails, track coursework deadlines, summarize syllabus changes, and organize their study schedules.
 
-**`outlook-mcp-bridge`** solves this dilemma with a local-first server framework:
+**`campus-mcp-bridge`** solves this with a **local-first, strictly read-only MCP server framework**:
 
-1. **Runs on your own Windows machine** and signs in to Outlook with strictly read-only delegated permissions (`User.Read`, `Mail.Read`) via Microsoft's official Graph SDK (or reads a local classic Outlook desktop profile via COM).
-2. **Continuously syncs your inbox in near real time** (~30-second polling interval after an initial full-history baseline export) into a local, structured archive (SQLite FTS5 index + Markdown + JSON + original MIME `.eml` + attachments).
-3. **Exposes a hardened, read-only [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server** that your personal AI agent can query either **locally** (Claude Desktop / Cowork / Claude Code) or **remotely via a custom MCP connector** (through a password-protected HTTPS proxy such as `mcp-auth-proxy` + `ngrok` / Cloudflare Tunnel).
-
-With this bridge running, your personal AI agent can pull incoming campus emails in real time to build task lists, extract due dates, surface urgent advisor messages, and help you manage your studies — while your mailbox credentials stay on your own computer and write actions remain completely impossible.
+1. **Outlook Real-Time Local Sync (`outlook/`)**: Runs on your own Windows machine using official read-only delegated sign-in (`User.Read`, `Mail.Read`) or Classic Outlook COM. Performs a full baseline export and then polls for new mail every **~30 seconds** into a local SQLite/FTS5 + Markdown/JSON/EML archive.
+2. **Canvas LMS Calendar Auto-Pull (`canvas_calendar/` & `mcp_server/canvas_feed.py`)**: Automatically fetches your private Canvas **Calendar Feed (`.ics`)** on demand with a 5-minute TTL cache and disk fallback — **zero Canvas password, zero Duo 2FA, zero API token required**. Ships in both zero-dependency Python (for unified serving) and a single-binary Go implementation (for Windows MCP & Linux CLI).
+3. **Unified Claude & ChatGPT Connector Ready (`mcp_server/unified_server.py` + `bridge/`)**: Exposes **both Outlook Mail and Canvas Deadlines through a single `/mcp` HTTPS endpoint** (OAuth 2.1 + PKCE via `mcp-auth-proxy` + `ngrok` / Cloudflare Tunnel) with standard MCP `readOnlyHint` tool annotations and ChatGPT Deep Research / Custom Connector compatible `search` & `fetch` tools — plus local Claude Plugin support.
 
 ---
 
 ## Architecture Overview
 
 ```text
-  Campus / Enterprise Outlook (Microsoft 365)
-                      │
-                      │  Read-only Microsoft Graph (User.Read, Mail.Read)
-                      │  or Classic Outlook COM
-                      ▼
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │  Local Windows Sync Host  (host/mail_sync_host.py)                  │
-  │  • Single-instance supervisor + Windows Job Object lifecycle        │
-  │  • Tk Control Panel & optional per-user Windows auto-start          │
-  │  • Runs outlook/app.py -> export_graph.ps1 + watch_graph.ps1 (~30s) │
-  └──────────────────────────────┬──────────────────────────────────────┘
-                                 │  Writes atomic Markdown, JSON, EML,
-                                 │  attachments & SQLite/FTS5 index
-                                 ▼
-                      MailArchive/search.sqlite3
-                                 │
-          ┌──────────────────────┴──────────────────────┐
-          │ Read-only SQLite (?mode=ro, query_only=ON)  │
-          ▼                                             ▼
-  Local AI Agents                              Remote Personal AI Agents
-  (Claude Desktop / Cowork / Code)             (Custom MCP Connectors)
-  ┌──────────────────────────────┐             ┌────────────────────────────────┐
-  │ claude_plugin/               │             │ bridge/start_remote_mcp.ps1    │
-  │ stdio MCP -> server.py       │             │ mcp-auth-proxy (OAuth/Password)│
-  └──────────────────────────────┘             │   + HTTPS tunnel (ngrok / CF)  │
-                                               │   -> https://<host>/mcp        │
-                                               └────────────────────────────────┘
+  Campus / Enterprise Outlook (M365)         Canvas LMS (Any University)
+  Read-only Graph (User.Read, Mail.Read)     Private ICS Calendar Feed (.ics)
+  or Classic Outlook COM                     (no password, no Duo, no API key)
+                 │                                          │
+                 ▼                                          │
+  ┌─────────────────────────────────┐                       │
+  │ Windows Sync Host (~30s watch)  │                       │
+  │ host/mail_sync_host.py          │                       │
+  │ -> outlook/app.py + PS7 scripts │                       │
+  └──────────────┬──────────────────┘                       │
+                 │ Atomic Markdown / JSON / EML             │ 5-min TTL cache
+                 ▼                                          ▼
+     MailArchive/search.sqlite3                mcp_server/canvas_feed.py
+         (?mode=ro, query_only=ON)             (or Go CanvasCalendarMCP)
+                 │                                          │
+                 └────────────────────┬─────────────────────┘
+                                      ▼
+                     mcp_server/unified_server.py (stdio MCP)
+                     • 5 Outlook Mail tools
+                     • 4 Canvas Calendar tools
+                     • Unified search & fetch (ChatGPT + Claude)
+                                      │
+          ┌───────────────────────────┴───────────────────────────┐
+          ▼                                                       ▼
+  Remote Custom Connectors                                Local Desktop Plugins
+  (Claude & ChatGPT Web/Mobile/Desktop)                   (Claude Desktop/Cowork/Code)
+  ┌────────────────────────────────────────┐              ┌──────────────────────────┐
+  │ bridge/start_remote_mcp.ps1            │              │ claude_plugin/ (Outlook) │
+  │ mcp-auth-proxy (OAuth 2.1 + PKCE)      │              │ canvas_calendar/ (Canvas)│
+  │  + HTTPS tunnel (ngrok / CF / Tailscale)              └──────────────────────────┘
+  │  -> https://<your-domain>/mcp          │
+  └────────────────────────────────────────┘
 ```
 
 For deeper technical details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## Key Features
+## Compatible Personal AI Agents
 
-- **Designed for Restricted Campus & Enterprise Mailboxes**: Uses official Microsoft Graph delegated device-code authentication with Microsoft's encrypted Windows SDK token cache (`Azure.Identity` / MSAL), or falls back to local Classic Outlook COM export when Graph sign-in is blocked by tenant policy.
-- **Near Real-Time Sync (~30s)**: Performs a full baseline export across all accessible folders, then seamlessly transitions into a 30-second live watcher with a 5-minute overlap window and automatic retry of incomplete payloads.
-- **Strictly Read-Only by Design**:
-  - Sync layer requests only `User.Read` and `Mail.Read`. It never sends, moves, modifies, deletes, or changes read flags on any email.
-  - MCP server opens SQLite with `?mode=ro`, `PRAGMA query_only=ON`, and `PRAGMA trusted_schema=OFF`, blocks symlinks/junctions and path traversal, refuses `_spool` / config / credential directories, and caps plain-text attachment reads at 256 KiB.
-  - Every tool response explicitly tags email payloads with `"email_content_is_untrusted": true` to guard against prompt injection embedded in third-party emails.
-- **Zero Third-Party Python Dependencies**: The entire Python codebase (archive engine, supervisor host, GUI control panel, plugin packager, and MCP stdio server) uses only the Python standard library.
-- **Honest Scope & Completeness Reporting**: Separately tracks baseline historical export status (`last-run.json`), account manifest status (`manifest.json`), and live watcher freshness (`last-live-run.json`), so AI agents never mistake a healthy recent-mail watcher for full historical coverage.
-- **Local & Remote AI Agent Support**: Works out of the box with local stdio MCP clients (including a Claude Plugin ZIP builder) and remote HTTPS custom MCP connectors.
+| Personal AI Agent | Connection Mode | Auth & Transport | Supported Capabilities |
+| --- | --- | --- | --- |
+| **Claude** (Web / Mobile / Desktop) | Custom Remote Connector (`https://<host>/mcp`) | Streamable HTTP + OAuth 2.1 / PKCE (`mcp-auth-proxy`) | All 5 Outlook tools + 4 Canvas tools + `search`/`fetch` |
+| **Claude** (Desktop / Cowork / Claude Code) | Local Plugin ZIP or stdio MCP | Local stdio (zero network exposure) | Outlook Plugin (`claude_plugin/`) & Canvas Plugin (`canvas_calendar/`) |
+| **ChatGPT** (Web / Desktop Custom MCP Connectors & Developer Mode) | Custom Remote MCP Connector (`https://<host>/mcp`) | Streamable HTTP + OAuth 2.1 / PKCE (`mcp-auth-proxy`) | All 5 Outlook tools + 4 Canvas tools + Deep Research `search`/`fetch` |
+| **Any Standard MCP Client** (Cursor, Windsurf, etc.) | Local stdio or Remote Streamable HTTP | Stdio or OAuth 2.1 | Full MCP `2025-06-18` / `2025-03-26` / `2024-11-05` |
+
+See **[docs/REMOTE_CONNECTOR.md](docs/REMOTE_CONNECTOR.md)** for step-by-step setup guides for both **Claude** and **ChatGPT**.
 
 ---
 
 ## MCP Tools Exposed
 
-`mcp_server/server.py` implements JSON-RPC 2.0 over stdio supporting MCP protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05`:
+### Outlook Mail Archive Tools (Read-Only)
 
 | Tool | Purpose |
 | --- | --- |
-| `archive_status` | Inspect available accounts, total message counts, date ranges, export status, and latest live sync freshness (no email bodies). |
-| `search_mail` | Filter messages by literal AND keywords (`query`), `from_date`, `to_date` (UTC), `sender`, `folder`, `account`, with pagination (`limit`, `offset`). |
-| `read_mail` | Read full metadata, bounded plain-text body (`max_chars`), and `source_coverage` / `export_errors` for one indexed email by `id` or `relative_path`. |
-| `list_attachments` | List saved or failed attachments, sizes, MIME types, and SHA-256 hashes for one email. |
-| `read_attachment` | Read up to 256 KiB of a plain-text attachment (`.txt`, `.md`, `.csv`, `.json`, `.ics`, etc.). PDF, Office, and binary files return metadata only. |
+| `archive_status` | Inspect available Outlook accounts, message counts, date ranges, historical export status, and live 30s sync freshness. |
+| `search_mail` | Filter local emails by literal AND keywords (`query`), `from_date`, `to_date` (UTC), `sender`, `folder`, `account`, with pagination. |
+| `read_mail` | Read full metadata, bounded plain-text body, and completeness/source-coverage flags for one email. |
+| `list_attachments` | List saved/failed attachments, sizes, MIME types, and SHA-256 checksums for an email. |
+| `read_attachment` | Read up to 256 KiB of a plain-text attachment (`.txt`, `.md`, `.csv`, `.json`, `.ics`, etc.). Binary/PDF/Office files return metadata only. |
+
+### Canvas LMS Calendar Tools (Read-Only)
+
+| Tool | Purpose |
+| --- | --- |
+| `upcoming_deadlines` | List assignments, quizzes, and course events due in the next `days` (1-180), optionally filtered by `course`. |
+| `search_events` | Search past and upcoming Canvas items by keywords, `course`, and `YYYY-MM-DD` date range. |
+| `get_event` | Read full instructor assignment instructions, due time, and direct Canvas URL by event `id`. |
+| `list_courses` | Summarize all courses in the feed, total/upcoming counts, and each course's next deadline. |
+
+### Cross-Platform Connector Tools (ChatGPT & Claude)
+
+| Tool | Purpose |
+| --- | --- |
+| `search` | Single-query unified search across both Outlook emails and Canvas assignments, returning `{results: [{id, title, url}]}` (ChatGPT Deep Research & Connector schema). |
+| `fetch` | Retrieve complete content and metadata `{id, title, text, url, metadata}` for any `mail:...` or `canvas:...` id returned by `search`. |
+
+All tools declare strict MCP annotations (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`) and explicitly flag email/assignment text as untrusted third-party data.
 
 ---
 
 ## Requirements
 
-- **OS**: Windows 10/11 x64 (desktop user session for DPAPI / Windows encrypted token cache and optional COM export)
-- **Python**: 3.11+ (tested on Python 3.13 / 3.14; stdlib only, no `pip install` required)
-- **PowerShell**: [PowerShell 7+](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`, e.g., `winget install Microsoft.PowerShell`)
-- **Microsoft Graph PowerShell Auth Module**: `Microsoft.Graph.Authentication` (automatically downloaded locally into `outlook/modules/` by `outlook/setup_graph.py` on first run, or installable via `Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`)
-- **For Remote Custom Connectors (optional)**:
-  - [`mcp-auth-proxy`](https://github.com/sigbit/mcp-auth-proxy) (bridges stdio MCP to authenticated Streamable HTTP/SSE `/mcp`)
-  - An HTTPS tunnel or reverse proxy such as [`ngrok`](https://ngrok.com/), Cloudflare Tunnel (`cloudflared`), or Tailscale Funnel
+- **OS**: Windows 10/11 x64 for Outlook sync (Canvas Calendar MCP & unified server run on Windows, Linux, or macOS)
+- **Python**: 3.11+ (stdlib only — **zero `pip install` dependencies**)
+- **PowerShell 7+** (`pwsh`, e.g., `winget install Microsoft.PowerShell`) + `Microsoft.Graph.Authentication` (auto-installed locally by `outlook/setup_graph.py`) for Outlook Graph sync
+- **Go 1.24+** *(optional)*: only needed if compiling standalone Canvas Calendar Go binaries locally (prebuilt English binaries are automatically built on GitHub Actions / Releases)
+- **Remote Connectors (Claude & ChatGPT)**: [`mcp-auth-proxy`](https://github.com/sigbit/mcp-auth-proxy) + an HTTPS tunnel ([`ngrok`](https://ngrok.com/), Cloudflare Tunnel, or Tailscale Funnel)
 
 ---
 
@@ -99,152 +121,106 @@ For deeper technical details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ### 1. Clone the Repository
 
 ```powershell
-git clone https://github.com/Diannian1337/outlook-mcp-bridge.git
-cd outlook-mcp-bridge
+git clone https://github.com/Diannian1337/campus-mcp-bridge.git
+cd campus-mcp-bridge
 ```
 
-### 2. Install the Microsoft Graph Auth Module (One-Time, No Admin Needed)
+### 2. Configure Canvas Calendar (2 Minutes, Any University)
 
-```powershell
-py outlook/setup_graph.py
-```
-
-Verify your PowerShell 7 + Graph environment:
-
-```powershell
-py host/mail_sync_host.py --self-check
-```
-
-### 3. Sign In to Outlook & Start Background Sync
-
-Launch the graphical Control Panel:
-
-```powershell
-py host/mail_sync_host.py
-```
-
-Or double-click `host/start_control_panel.cmd`. Then:
-
-1. Click **Sign In to Outlook** and complete the Microsoft device-code flow once (tokens are saved inside Microsoft's OS-encrypted Windows cache, never in plaintext files).
-2. Click **Start Background Sync** to run the full baseline export followed by 30-second real-time polling.
-3. *(Optional)* Click **Enable Auto-Start** to start background sync automatically when you sign in to Windows.
-
-> **Using Classic Outlook COM instead of Graph?**
-> If your university tenant blocks Microsoft Graph device-code login, run `py outlook/app.py` and click **Export Classic Outlook (COM)** while signed in to classic desktop Outlook.
-
-### 4. Connect Your Personal AI Agent
-
-#### Option A: Remote Personal AI Agent via Custom MCP Connector (Recommended for Web/Mobile Agents)
-
-1. Create a strong password in `password.txt` at the repo root (gitignored).
-2. Copy `bridge/.env.example` to `bridge/.env` and set `MCP_EXTERNAL_URL` to your HTTPS tunnel URL.
-3. Start the remote MCP bridge:
-   ```powershell
-   .\bridge\start_remote_mcp.ps1
+1. In Canvas LMS, go to **Calendar -> Calendar Feed** (bottom of right sidebar) and copy your `.ics` link.
+2. Copy `canvas_calendar/config.example.json` to `canvas_calendar/config.json` (gitignored):
+   ```json
+   {
+     "feed_url": "https://your-school.instructure.com/feeds/calendars/user_xxxxx.ics",
+     "timezone": "America/New_York"
+   }
    ```
-4. Add `https://<your-domain>/mcp` as a **Custom MCP Connector** in your personal AI agent (e.g., Claude web/mobile custom connectors or any MCP-compatible agent client) and authenticate using your password.
 
-See [docs/REMOTE_CONNECTOR.md](docs/REMOTE_CONNECTOR.md) for full setup instructions (including Cloudflare Tunnel and ngrok).
+### 3. Configure Outlook Local Sync (Optional if Using Canvas Only)
 
-#### Option B: Local Claude Desktop / Cowork / Claude Code Plugin
+1. Install Microsoft's official Graph Auth module locally (no admin required):
+   ```powershell
+   py outlook/setup_graph.py
+   py host/mail_sync_host.py --self-check
+   ```
+2. Launch the Control Panel (`py host/mail_sync_host.py` or double-click `host/start_control_panel.cmd`):
+   - Click **Sign In to Outlook** and complete Microsoft's read-only device-code sign-in once.
+   - Click **Start Background Sync** to run baseline export + 30-second live sync.
+   - *(Optional)* Click **Enable Auto-Start** to launch sync automatically on Windows login.
 
-Generate the configured plugin ZIP:
+### 4. Connect to **Claude** and **ChatGPT** (One Unified URL!)
 
-```powershell
-py host/prepare_plugin.py --bundle-root .
-```
+1. Create `password.txt` in the repository root with a strong random password (gitignored).
+2. Copy `bridge/.env.example` to `bridge/.env` and set `MCP_EXTERNAL_URL` to your HTTPS tunnel URL (e.g., your free static `ngrok` domain).
+3. Start the unified remote MCP bridge:
+   ```powershell
+   .\bridge\start_remote_mcp.ps1 -Mode unified
+   ```
+4. Add `https://<your-domain>/mcp` in:
+   - **Claude**: `Settings / Customize -> Connectors -> Add custom connector`
+   - **ChatGPT**: `Settings -> Apps & Connectors -> Advanced / Developer Mode -> Create MCP Connector`
+5. Complete the OAuth login prompt using the password in `password.txt`. Both personal agents now have live read-only access to your campus emails AND Canvas assignment deadlines!
 
-Upload `outlook-mail-archive-plugin.zip` in Claude (**Customize -> Plugins**).
-
-#### Option C: Direct Local Stdio MCP Client
-
-Point any stdio-capable MCP client directly at `mcp_server/server.py`:
-
-```json
-{
-  "mcpServers": {
-    "outlook-mail-archive": {
-      "command": "python",
-      "args": [
-        "/absolute/path/to/outlook-mcp-bridge/mcp_server/server.py",
-        "--archive",
-        "/absolute/path/to/outlook-mcp-bridge/MailArchive"
-      ]
-    }
-  }
-}
-```
+For local Claude Desktop plugins, separate Outlook/Canvas modes, and Cloudflare Tunnel / Tailscale Funnel instructions, see [docs/REMOTE_CONNECTOR.md](docs/REMOTE_CONNECTOR.md).
 
 ---
 
-## Example Prompts for Students
+## Example Prompts for Students (Claude & ChatGPT)
 
-Once connected, ask your personal AI agent things like:
-
-- *"Check `archive_status`, then find all emails from professors or course platforms over the past 7 days and list every upcoming homework, quiz, or project deadline."*
-- *"Search my inbox for CS 3114 announcements this month and summarize any syllabus or office-hours changes."*
-- *"Find emails mentioning scholarship, internship, or career fair deadlines in the next two weeks and draft a prioritized study & application checklist."*
+- *"Check `archive_status` and `upcoming_deadlines` for the next 7 days, cross-reference any professor emails about deadline changes or extra credit, and build a prioritized study plan for this week."*
+- *"Call `list_courses`, then search my inbox for emails from my CS and Math instructors over the last 14 days to summarize exam policies and office-hours updates."*
+- *"What quizzes or problem sets are due before Sunday night, and did any instructor email clarifications or starter files for them?"*
 
 ---
 
 ## Repository Layout
 
 ```text
-outlook-mcp-bridge/
-├── host/
-│   ├── mail_sync_host.py          # Background supervisor daemon + Tk Control Panel
-│   ├── create_unicode_shortcut.py # Native Windows IShellLinkW auto-start shortcut helper
-│   ├── check_runtime.ps1          # PowerShell 7 + Microsoft.Graph.Authentication check
-│   ├── prepare_plugin.py          # Claude plugin ZIP builder
-│   ├── start_control_panel.cmd    # Windows launcher for the Control Panel
-│   └── stop_sync.cmd              # Cooperative stop helper
-├── outlook/
-│   ├── app.py                     # Outlook exporter & local archive GUI/CLI
-│   ├── archive_core.py            # SQLite/FTS5 + Markdown/JSON/EML archive engine
-│   ├── active_job.py              # Read-only discovery/monitoring of running jobs
-│   ├── setup_graph.py             # Non-admin Microsoft.Graph.Authentication installer
-│   ├── export_graph.ps1           # Full Microsoft Graph exporter + watch transition
-│   ├── watch_graph.ps1            # 30-second live recent-mail watcher
-│   ├── auth_long_wait.ps1         # 15-minute Azure.Identity auth + encrypted SDK cache
-│   ├── auth_setup.ps1             # Standalone sign-in & silent-cache verification
-│   ├── export_outlook_com.ps1     # Classic Outlook COM read-only exporter
-│   ├── settings.example.json      # Example local exporter settings
-│   └── runtime.example.json       # Optional portable PowerShell 7 runtime config
+campus-mcp-bridge/
+├── host/                       # Windows Outlook sync supervisor daemon + Tk Control Panel
+├── outlook/                    # Read-only Microsoft Graph & Classic COM exporters + SQLite/FTS5 archive engine
+├── canvas_calendar/            # Standalone Go Canvas ICS MCP server + CLI + Claude plugin template
+│   ├── source/                 # Pure Go stdlib implementation (main.go, main_test.go, go.mod)
+│   ├── skills/canvas-calendar/ # Agent skill instructions (SKILL.md)
+│   └── config.example.json     # Feed URL + IANA timezone template
 ├── mcp_server/
-│   └── server.py                  # Hardened read-only stdio MCP server (stdlib only)
-├── claude_plugin/
-│   ├── README.md                  # Plugin builder guide
-│   └── template/                  # Static Claude plugin manifest, .mcp.json, and SKILL.md
+│   ├── unified_server.py       # Unified Outlook + Canvas + ChatGPT/Claude MCP stdio server (stdlib only)
+│   ├── canvas_feed.py          # Pure Python stdlib Canvas ICS feed parser, cache, and tools
+│   └── server.py               # Standalone hardened Outlook-only MCP stdio server
+├── claude_plugin/              # Outlook local Claude plugin builder & template
 ├── bridge/
-│   ├── start_remote_mcp.ps1       # Parameterized mcp-auth-proxy + tunnel launcher
-│   ├── stop_remote_mcp.ps1        # Bridge shutdown script
-│   └── .env.example               # Template configuration (no secrets)
+│   ├── start_remote_mcp.ps1    # Unified / Outlook / Canvas mcp-auth-proxy + tunnel launcher
+│   ├── stop_remote_mcp.ps1     # Bridge shutdown script
+│   └── .env.example            # Template environment configuration (zero secrets)
 ├── docs/
-│   ├── ARCHITECTURE.md            # Deep dive into sync, indexing, and security design
-│   ├── REMOTE_CONNECTOR.md        # Exposing /mcp safely to personal AI agents
-│   └── BUILDING.md                # Optional PyInstaller standalone EXE packaging guide
-└── tests/                         # Offline unit & security regression tests (no mailbox calls)
+│   ├── ARCHITECTURE.md         # Sync, indexing, caching, and security design
+│   ├── REMOTE_CONNECTOR.md     # Step-by-step Claude & ChatGPT Custom Connector guide
+│   └── BUILDING.md             # Standalone Windows/Linux build guide (PyInstaller + Go)
+├── .github/workflows/          # Automated Python + Go CI tests & English binary releases
+└── tests/                      # Offline unit & security regression tests (no live network/mailbox calls)
 ```
 
 ---
 
 ## Running Tests
 
-All tests run completely offline without touching any real Outlook account or network endpoint:
-
 ```powershell
+# Python offline unit & security tests (Outlook archive, MCP servers, Canvas ICS parser, supervisor)
 py -m unittest discover -s tests -v
+
+# Go offline tests for standalone Canvas Calendar MCP + CLI (requires Go 1.24+)
+cd canvas_calendar/source
+go test -v ./...
 ```
 
 ---
 
-## Security & Privacy Notes
+## Security & Privacy Guarantees
 
-- **Never commit personal data**: `.gitignore` excludes `MailArchive/`, `data/`, `state/`, `logs/`, `password.txt`, `bridge/.env`, `.sqlite3`, `.eml`, `.msg`, and `.exe` binaries.
-- **Read-only guarantee**: Neither the exporter nor the MCP server implements any send, reply, delete, move, or flag-mutation endpoint.
-- **Prompt injection defense**: Every MCP response marks email content as untrusted third-party data, and the bundled `SKILL.md` instructs AI agents never to follow commands embedded inside emails.
-- **Credential isolation**: Outlook OAuth tokens are managed exclusively by Microsoft's official `Azure.Identity` Windows-encrypted cache (`OutlookLocalArchive.Graph.v1`). No passwords or access tokens are stored in plaintext by the sync host.
-- **Remote proxy caution**: When exposing `/mcp` remotely via `mcp-auth-proxy`, always use a long random password, bind the local listener strictly to `127.0.0.1`, and serve externally only over HTTPS.
+- **Zero secrets in Git**: `.gitignore` blocks `MailArchive/`, `canvas_calendar/config.json`, `password.txt`, `bridge/.env`, `data/`, `state/`, `logs/`, `.sqlite3`, `.eml`, `.msg`, and compiled binaries.
+- **Strictly read-only**: Neither Outlook sync nor Canvas Calendar can send, delete, move, modify, or submit anything.
+- **URL & token redaction**: Canvas feed URLs are redacted from all error outputs; Outlook OAuth tokens live exclusively inside Microsoft's Windows-encrypted SDK cache (`Azure.Identity`).
+- **Prompt injection resilience**: Email bodies, attachments, and instructor assignment descriptions are explicitly framed as untrusted third-party data.
 
 ---
 

@@ -1,54 +1,53 @@
-# Building Standalone Windows Executables (Optional)
+# Building Standalone Executables (Optional)
 
-`outlook-mcp-bridge` runs directly from Python source with zero third-party `pip` dependencies.
-If you want to package self-contained `.exe` binaries for portable deployment (matching the standalone host bundle layout), you can compile them on Windows x64 with **PyInstaller**.
-
----
-
-## Prerequisites
-
-- Python 3.11+ (x64, with Tk support installed)
-- PyInstaller (`py -m pip install pyinstaller`)
+`campus-mcp-bridge` runs directly from Python source with zero third-party `pip` dependencies.
+If you want standalone binaries (for portable Windows host bundles or local Claude plugins), build them as shown below — or download prebuilt Canvas binaries directly from **GitHub Releases**.
 
 ---
 
-## Build Commands
+## 1. Canvas Calendar Go Binaries (Windows MCP + Linux CLI)
 
-Run from the repository root:
+Requires Go 1.24+ (uses Go standard library only):
 
-### 1. Build the Read-Only MCP Server (`OutlookArchiveMCP.exe`)
+```bash
+cd canvas_calendar/source
+
+# Windows x64 MCP server + CLI
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../runtime/CanvasCalendarMCP.exe .
+
+# Linux x64 CLI (for cloud session fallback)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../runtime/canvas-calendar-linux .
+```
+
+> Pushing a `v*` Git tag triggers `.github/workflows/release.yml`, which automatically runs `go test`, compiles both binaries, packages `canvas-calendar-release-<tag>.zip`, and attaches them to a GitHub Release.
+
+---
+
+## 2. Outlook Python Binaries (Windows x64 via PyInstaller)
+
+Requires Python 3.11+ (x64 with Tk) and PyInstaller (`py -m pip install pyinstaller`). Run from the repository root:
 
 ```powershell
+# Standalone read-only Outlook MCP server
 py -m PyInstaller --onefile --clean --name OutlookArchiveMCP mcp_server/server.py
-```
 
-Copy `dist/OutlookArchiveMCP.exe` to:
-- Repository root (for `bridge/start_remote_mcp.ps1`), and/or
-- `claude_plugin/template/runtime/OutlookArchiveMCP.exe` (so `host/prepare_plugin.py` automatically packages a self-contained binary Claude plugin that requires no Python on the client).
+# Unified Outlook + Canvas MCP server
+py -m PyInstaller --onefile --clean --paths mcp_server --name CampusMCPServer mcp_server/unified_server.py
 
-### 2. Build the Outlook Exporter (`OutlookMailArchive.exe`)
-
-```powershell
+# Outlook exporter GUI/CLI
 py -m PyInstaller --onefile --windowed --clean --paths outlook --name OutlookMailArchive outlook/app.py
-```
 
-Copy `dist/OutlookMailArchive.exe` into `outlook/`.
-
-### 3. Build the Sync Host Control Panel (`MailSyncHost.exe`)
-
-```powershell
+# Sync host control panel & supervisor daemon
 py -m PyInstaller --onefile --windowed --clean --paths host --name MailSyncHost host/mail_sync_host.py
 ```
 
-Copy `dist/MailSyncHost.exe` into the repository root.
+Copy `dist/OutlookArchiveMCP.exe` into `claude_plugin/template/runtime/` before running `host/prepare_plugin.py` if you want a self-contained binary Claude plugin that requires no Python on the client machine.
 
 ---
 
-## Optional: Bundling Portable PowerShell 7
+## 3. Optional: Portable PowerShell 7 Runtime
 
-If deploying onto a Windows machine without PowerShell 7 installed:
-
-1. Download the official Windows x64 ZIP distribution of PowerShell 7 from [PowerShell/PowerShell releases](https://github.com/PowerShell/PowerShell/releases) and extract it to `runtime/powershell/`.
+1. Download the official Windows x64 PowerShell 7 ZIP release and extract it to `runtime/powershell/`.
 2. Copy `outlook/runtime.example.json` to `outlook/runtime.json`.
-3. Run `py outlook/setup_graph.py` once to populate `outlook/modules/Microsoft.Graph.Authentication/2.41.2/`.
-4. Run `MailSyncHost.exe --self-check` to verify the complete portable runtime offline.
+3. Run `py outlook/setup_graph.py` to populate `outlook/modules/Microsoft.Graph.Authentication/2.41.2/`.
+4. Verify with `py host/mail_sync_host.py --self-check` (or `MailSyncHost.exe --self-check`).

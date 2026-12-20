@@ -620,6 +620,10 @@ class MCPServer:
             }
         elif method == "tools/list":
             response["result"] = {"tools": TOOLS}
+        elif method == "resources/list":
+            response["result"] = {"resources": []}
+        elif method == "prompts/list":
+            response["result"] = {"prompts": []}
         elif method == "tools/call":
             name = params.get("name")
             if not isinstance(name, str) or name not in TOOL_MAP:

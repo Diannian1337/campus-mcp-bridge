@@ -1,0 +1,12 @@
+{
+  "name": "canvas-calendar",
+  "displayName": "Canvas Assignment Calendar",
+  "version": "0.2.0",
+  "description": "Query Canvas LMS assignments, quiz deadlines, instructions, and course events via a read-only ICS calendar feed.",
+  "author": {
+    "name": "campus-mcp-bridge"
+  },
+  "license": "MIT",
+  "keywords": ["canvas", "canvas-lms", "deadlines", "calendar", "mcp", "claude", "chatgpt", "read-only"],
+  "mcpServers": "./.mcp.json"
+}

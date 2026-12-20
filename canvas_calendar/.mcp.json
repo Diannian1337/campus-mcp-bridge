@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "canvas-calendar": {
+      "type": "stdio",
+      "command": "${CLAUDE_PLUGIN_ROOT}/runtime/CanvasCalendarMCP.exe",
+      "args": ["--config", "${CLAUDE_PLUGIN_ROOT}/config.json"]
+    }
+  }
+}

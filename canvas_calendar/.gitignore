@@ -1,0 +1,6 @@
+# Private Canvas Calendar Feed URL - never commit
+config.json
+# Compiled binaries (published via GitHub Releases)
+runtime/CanvasCalendarMCP.exe
+runtime/canvas-calendar-linux
+.in_use/

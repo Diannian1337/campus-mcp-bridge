@@ -7,9 +7,15 @@ _spool/
 *.eml
 *.msg
 
+# Private Canvas calendar feed config (NEVER commit your personal ICS link!)
+canvas_calendar/config.json
+canvas_calendar/runtime/CanvasCalendarMCP.exe
+canvas_calendar/runtime/canvas-calendar-linux
+
 # Secrets, auth state, and proxy data
 password.txt
 .env
+bridge/.env
 data/
 state/
 logs/
@@ -26,7 +32,7 @@ bridge/.bridge-pids.json
 outlook/settings.json
 outlook/runtime.json
 outlook/modules/
-runtime/
+/runtime/
 
 # Build artifacts, binaries, and packaged plugins
 *.exe
