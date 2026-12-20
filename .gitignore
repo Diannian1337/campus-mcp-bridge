@@ -1,0 +1,50 @@
+# Local mail archive, database, and spool (NEVER commit personal mail!)
+MailArchive/
+_spool/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.eml
+*.msg
+
+# Secrets, auth state, and proxy data
+password.txt
+.env
+data/
+state/
+logs/
+bridge/.bridge-pids.json
+*.pem
+*.key
+*.dpapi
+*.lock
+*.pid
+*.log
+*.log.*
+
+# Local user configuration & downloaded SDK modules
+outlook/settings.json
+outlook/runtime.json
+outlook/modules/
+runtime/
+
+# Build artifacts, binaries, and packaged plugins
+*.exe
+*.zip
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

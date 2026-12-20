@@ -1,0 +1,12 @@
+{
+  "name": "outlook-mail-archive",
+  "displayName": "Outlook Local Mail Archive",
+  "version": "1.2.0",
+  "description": "Search and read locally synced Outlook mail through a hardened read-only MCP server, preserving timestamps, senders, folders, and completeness metadata.",
+  "author": {
+    "name": "outlook-mcp-bridge"
+  },
+  "license": "MIT",
+  "keywords": ["outlook", "email", "archive", "mcp", "local", "read-only", "campus", "enterprise"],
+  "mcpServers": "./.mcp.json"
+}

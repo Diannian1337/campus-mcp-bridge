@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "mail-archive": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/source/server.py",
+        "--archive",
+        "__BUNDLE_MAIL_ARCHIVE__"
+      ]
+    }
+  }
+}
